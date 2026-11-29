@@ -36,8 +36,21 @@ class VocabularyReadiness {
     rows.where((r) => workspaceStatus(r) == 'pending_approval').length,
   );
 }
+// Source-linked Krio review markers. Legacy records have no batch.
+String? workspaceCorpusBatch(LessonVocabulary row) {
+  final match = RegExp(r'\[KRIO-GLOSSARY34-20261129/(B\d{2})\]').firstMatch(row.reviewNote ?? '');
+  return match?.group(1);
+}
+String workspaceReviewRisk(LessonVocabulary row) {
+  final match = RegExp(r'REVIEW_PRIORITY=(HIGH|MEDIUM|LOW)').firstMatch(row.reviewNote ?? '');
+  return match?.group(1) ?? '';
+}
+String workspaceReviewFlags(LessonVocabulary row) {
+  final match = RegExp(r'REVIEW_FLAGS=([^;]+)').firstMatch(row.reviewNote ?? '');
+  return match?.group(1) ?? '';
+}
 List<LessonVocabulary> filterVocabularyWorkspace(List<LessonVocabulary> rows, {
-  String search = '', String stage = 'all', String status = 'all', String media = 'all',
+  String search = '', String stage = 'all', String status = 'all', String media = 'all', String batch = 'all',
 }) {
   final needle = search.trim().toLowerCase();
   return rows.where((r) {
@@ -46,6 +59,7 @@ List<LessonVocabulary> filterVocabularyWorkspace(List<LessonVocabulary> rows, {
     if (stage == 'unassigned' && workspaceStages.contains(r.difficulty)) return false;
     if (stage != 'all' && stage != 'unassigned' && r.difficulty != stage) return false;
     if (status != 'all' && workspaceStatus(r) != status) return false;
+    if (batch != 'all' && workspaceCorpusBatch(r) != batch) return false;
     if (media == 'missing_audio' && workspaceHasLink(r.audioUrl)) return false;
     if (media == 'missing_image' && workspaceHasLink(r.imageUrl)) return false;
     if (media == 'both_linked' && !(workspaceHasLink(r.audioUrl) && workspaceHasLink(r.imageUrl))) return false;
@@ -66,7 +80,7 @@ class VocabularyWorkspace extends StatefulWidget {
   State<VocabularyWorkspace> createState()=>_VocabularyWorkspaceState();
 }
 class _VocabularyWorkspaceState extends State<VocabularyWorkspace> {
-  String _search='',_stage='all',_status='all',_media='all';
+  String _search='',_stage='all',_status='all',_media='all',_batch='all';
   final _searchController=TextEditingController();
   @override
   void dispose(){_searchController.dispose();super.dispose();}
@@ -77,7 +91,16 @@ class _VocabularyWorkspaceState extends State<VocabularyWorkspace> {
     final dark=theme.brightness==Brightness.dark;
     final accent=dark?const Color(0xFFA7D9B9):const Color(0xFF245B43);
     final r=VocabularyReadiness.fromRows(widget.items);
-    final rows=filterVocabularyWorkspace(widget.items,search:_search,stage:_stage,status:_status,media:_media);
+    final batchNames=widget.items.map(workspaceCorpusBatch).whereType<String>().toSet().toList()..sort();
+    final activeBatch=(_batch=='all'||batchNames.contains(_batch))?_batch:'all';
+    final rows=filterVocabularyWorkspace(widget.items,search:_search,stage:_stage,status:_status,media:_media,batch:activeBatch).toList();
+    const riskOrder={'HIGH':0,'MEDIUM':1,'LOW':2,'':3};
+    rows.sort((a,b){
+      final pa=riskOrder[workspaceReviewRisk(a)]??3;
+      final pb=riskOrder[workspaceReviewRisk(b)]??3;
+      if(pa!=pb)return pa.compareTo(pb);
+      return a.position.compareTo(b.position);
+    });
     Widget metric(String label,int count,int total)=>SizedBox(width:145,child:Card(
       elevation:0,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('$count / $total',style:theme.textTheme.titleLarge?.copyWith(color:accent,fontWeight:FontWeight.bold)),
@@ -115,6 +138,8 @@ class _VocabularyWorkspaceState extends State<VocabularyWorkspace> {
           filter('Stage',_stage,{'all':'All stages','easy':'Beginner','medium':'Intermediate','hard':'Advanced','unassigned':'Unassigned'},(v)=>_stage=v),
           filter('Review status',_status,{'all':'All statuses','published':'Published','draft':'Draft','pending_approval':'Pending approval'},(v)=>_status=v),
           filter('Media',_media,{'all':'All media','missing_audio':'Missing audio','missing_image':'Missing image','both_linked':'Both linked'},(v)=>_media=v),
+          if(batchNames.isNotEmpty)
+            filter('Corpus batch',activeBatch,{'all':'All batches',for(final b in batchNames)b:b},(v)=>_batch=v),
         ]),
         const SizedBox(height:12),
         Text('${rows.length} of ${r.total} cards',style:theme.textTheme.titleSmall),
@@ -134,6 +159,9 @@ class _VocabularyWorkspaceState extends State<VocabularyWorkspace> {
                 Text(workspaceStage(row.difficulty),style:TextStyle(color:accent,fontWeight:FontWeight.w600)),
                 Text(workspaceStatusLabel(row)),
                 Text('Position ${row.position}'),
+                 if(workspaceCorpusBatch(row)!=null)
+                   Text('Corpus ${workspaceCorpusBatch(row)} · ${workspaceReviewRisk(row)} risk',
+                     style:TextStyle(color:accent,fontWeight:FontWeight.w600)),
                 Text(workspaceHasLink(row.imageUrl)?'Image linked':'No image'),
                 Text(workspaceHasLink(row.audioUrl)?'Audio linked':'No audio'),
               ]),
