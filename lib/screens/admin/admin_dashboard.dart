@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:kohntri_os_hq/screens/admin/admin_metrics_screen.dart';
 import 'package:kohntri_os_hq/screens/admin/content_hub_screen.dart';
 import 'package:kohntri_os_hq/screens/admin/heritage_pilot_screen.dart';
+import 'package:kohntri_os_hq/screens/admin/mende_manual_review_screen.dart';
 import 'package:kohntri_os_hq/screens/admin/content_lookup_screen.dart';
 import 'package:kohntri_os_hq/screens/admin/user_lookup_screen.dart';
 import 'package:kohntri_os_hq/screens/admin/widgets/live_feed.dart';
@@ -354,6 +355,19 @@ class _AdminDashboardState extends State<AdminDashboard> {
         value: '4',
         valueLabel: 'candidate stops',
         onTap: () => _push(const HeritagePilotScreen()),
+      ),
+      sectionGap,
+
+      AdminSectionTitle('Source intake'),
+      gap,
+      _DashTile(
+        icon: Icons.menu_book_outlined,
+        color: AdminColors.green,
+        title: 'Mende manual review',
+        subtitle: '1989 Peace Corps • source pages, draft cards, quizzes and holds',
+        value: 'Review',
+        valueLabel: 'Test1 only',
+        onTap: () => _push(const MendeManualReviewScreen()),
       ),
       sectionGap,
 
