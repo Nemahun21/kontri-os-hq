@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:kohntri_os_hq/models/lesson_vocab.dart';
 import 'package:kohntri_os_hq/services/lesson_vocab_service.dart';
 import 'package:kohntri_os_hq/widgets/vocabulary_workspace.dart';
+import 'package:kohntri_os_hq/widgets/shared_visual_assets.dart';
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -287,6 +288,27 @@ class _LessonVocabularyManagementScreenState
                       controller: imageUrlController,
                       decoration: _editorDecoration('Image URL (optional)', icon: Icons.link),
                     ),
+                    Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                      onPressed: saving || uploading ? null : () async {
+                        setDialogState(() => uploading = true);
+                        try {
+                          final assets = await SharedVisualLibrary().load();
+                          if (!ctx.mounted) return;
+                          final selected = await pickSharedVisual(ctx,
+                            assets: assets, meaning: definitionController.text);
+                          if (ctx.mounted && selected != null) {
+                            imageUrlController.text = selected.url;
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text('Shared images unavailable: $e')));
+                        } finally {
+                          if (ctx.mounted) setDialogState(() => uploading = false);
+                        }
+                      },
+                      icon: const Icon(Icons.collections_outlined),
+                      label: const Text('Find / reuse shared image'),
+                    )),
                     if (item?.fileSlug != null)
                       Align(alignment: Alignment.centerLeft, child:
                         TextButton.icon(onPressed: saving || uploading ? null : () async {
@@ -471,6 +493,83 @@ class _LessonVocabularyManagementScreenState
 
     for(final controller in [termController,definitionController,pronunciationController,exampleController,emojiController,positionController,imageUrlController,audioUrlController]) {controller.dispose();}
     if (result == true && mounted) _load();
+  }
+
+  /// Current theme only. Review before writing; use the normal draft service.
+  Future<void> _matchSharedImages() async {
+    final theme = widget.themeId;
+    if (!_isLanguage || theme == null || _isLoading) return;
+    setState(() => _isLoading = true);
+    List<SharedVisualAsset> assets;
+    List<LessonVocabulary> snapshot;
+    try {
+      assets = await SharedVisualLibrary().load();
+      snapshot = await _service.getVocabulary(contentType: 'language', themeId: theme);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Shared images unavailable: $e')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() { _items = snapshot; _isLoading = false; });
+    final matches = buildSharedVisualMatches(snapshot, assets);
+    final selected = await reviewSharedVisualMatches(context, matches);
+    if (!mounted || selected == null || selected.isEmpty) return;
+    setState(() => _isLoading = true);
+    var saved = 0, skipped = 0;
+    final failures = <String>[];
+    try {
+      // Refresh after review to detect changed rows or missing assets.
+      final freshAssets = await SharedVisualLibrary().load();
+      final validUrls = freshAssets.map((asset) => asset.url).toSet();
+      final fresh = await _service.getVocabulary(contentType: 'language', themeId: theme);
+      final byId = {for (final row in fresh) row.id: row};
+      for (final match in selected) {
+        if (!mounted) break;
+        final row = byId[match.row.id];
+        if (row == null || row.status != match.row.status ||
+            jsonEncode(row.toSupabase()) != jsonEncode(match.row.toSupabase()) ||
+            !validUrls.contains(match.asset.url) ||
+            buildSharedVisualMatches([row], freshAssets).every((m) => m.asset.url != match.asset.url)) {
+          skipped++;
+          continue;
+        }
+        try {
+          await _service.update(LessonVocabulary(
+            id: row.id, contentType: row.contentType, category: row.category,
+            themeId: row.themeId, difficulty: row.difficulty, term: row.term,
+            definition: row.definition, pronunciation: row.pronunciation,
+            example: row.example, emoji: row.emoji, audioUrl: row.audioUrl,
+            imageUrl: match.asset.url, position: row.position, fileSlug: row.fileSlug,
+            status: row.status,
+          ));
+          saved++;
+        } catch (e) {
+          failures.add('${row.term}: $e');
+        }
+      }
+    } catch (e) {
+      failures.add('Could not refresh inventory or vocabulary: $e');
+    }
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Shared image matching result'),
+      content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$saved saved as drafts · $skipped skipped · ${failures.length} errors'),
+          const Text('Published content was not modified. Review drafts before submitting.'),
+          if (skipped > 0) const Text('Skipped rows changed, became ineligible, or the asset is no longer available.'),
+          for (final failure in failures) Padding(padding: const EdgeInsets.only(top: 8), child: Text(failure)),
+        ],
+      ))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ));
   }
 
   Future<void> _importFromFile() async {
@@ -766,6 +865,7 @@ List<String> _splitCsvLine(String line) {
                   onEdit: _editItem,
                   onDiscard: _deleteItem,
                   onImport: _importFromFile,
+                  onMatchImages: _matchSharedImages,
                   onSubmit: () => _reviewTheme(false),
                   onPublish: () => _reviewTheme(true),
                 )
