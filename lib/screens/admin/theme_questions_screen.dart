@@ -39,7 +39,7 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
   Set<String> _pending = {};
   String _type = 'all', _media = 'all', _status = 'all';
   bool _loading = true, _offline = false, _busy = false;
-  bool _descending = false;
+  bool _descending = false, _pendingKnown = false;
   String? _error;
   AudioPlayer? _player;
   StreamSubscription<void>? _completion;
@@ -73,8 +73,10 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
       final online = await ConnectivityHelper.isOnline();
       final rows = await _service.getQuestionsForTheme(widget.themeId);
       Set<String> pending = {};
+      var pendingKnown = false;
       try {
         pending = await PendingOperationService().getPendingIdsForTable('language_questions');
+        pendingKnown = true;
       } catch (_) {
         // Some platforms do not support the local pending-operation store.
         if (mounted) _message('Local pending-operation status unavailable.');
@@ -84,6 +86,8 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
         _rows = rows.where((q) => q.themeId == widget.themeId &&
             q.languageTypeId == widget.languageId).toList();
         _pending = pending;
+        _pendingKnown = pendingKnown;
+        if (!pendingKnown) _status = 'all';
         _selection.retainAll(_rows.map((q) => q.id));
         _offline = !online;
       });
@@ -286,7 +290,7 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
     }
   }
 
-  Widget _metric(String label, int value) => Container(
+  Widget _metric(String label, Object value) => Container(
     constraints: const BoxConstraints(minWidth: 120),
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
     decoration: BoxDecoration(
@@ -324,7 +328,7 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
   );
 
   Widget _statusLabel(LanguageQuestion q) => Text(
-    _pending.contains(q.id) ? 'Pending sync' : 'Saved',
+    !_pendingKnown ? 'Sync unknown' : _pending.contains(q.id) ? 'Pending sync' : 'Saved',
     style: Theme.of(context).textTheme.labelMedium,
   );
 
@@ -413,7 +417,7 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
                 _metric('Questions', _rows.length),
                 _metric('Image linked', _rows.where((q) => _linked(q.imageUrl)).length),
                 _metric('Audio linked', _rows.where((q) => _linked(_audio(q))).length),
-                _metric('Pending sync', _rows.where((q) => _pending.contains(q.id)).length),
+                _metric('Pending sync', _pendingKnown ? _rows.where((q) => _pending.contains(q.id)).length : '—'),
               ]),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
@@ -430,7 +434,7 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 _filter('Question type', _type, {'all': 'All types', for (final t in QuestionType.values) t.name: t.displayName}, (v) => _type = v),
-                _filter('Sync status', _status, {'all': 'All statuses', 'saved': 'Saved', 'pending': 'Pending sync'}, (v) => _status = v),
+                if (_pendingKnown) _filter('Sync status', _status, {'all': 'All statuses', 'saved': 'Saved', 'pending': 'Pending sync'}, (v) => _status = v),
                 OutlinedButton.icon(onPressed: () => setState(() => _descending = !_descending),
                   icon: Icon(_descending ? Icons.arrow_downward : Icons.arrow_upward),
                   label: const Text('Position')),
