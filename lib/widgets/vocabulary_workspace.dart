@@ -58,10 +58,11 @@ class VocabularyWorkspace extends StatefulWidget {
   final List<LessonVocabulary> items;
   final bool canPublish;
   final VoidCallback onAdd,onImport,onSubmit,onPublish;
+  final VoidCallback? onMatchImages;
   final ValueChanged<LessonVocabulary> onEdit,onDiscard;
   const VocabularyWorkspace({super.key,required this.items,required this.canPublish,
     required this.onAdd,required this.onImport,required this.onSubmit,required this.onPublish,
-    required this.onEdit,required this.onDiscard});
+    required this.onEdit,required this.onDiscard,this.onMatchImages});
   @override
   State<VocabularyWorkspace> createState()=>_VocabularyWorkspaceState();
 }
@@ -376,6 +377,9 @@ class _VocabularyWorkspaceState extends State<VocabularyWorkspace> {
                 OutlinedButton.icon(onPressed: _audioBusy ? null :
                   () => _afterAudioStops(widget.onImport),
                   icon: const Icon(Icons.upload_file), label: const Text('Import CSV / TXT / XLSX')),
+                if (widget.onMatchImages != null) OutlinedButton.icon(
+                  onPressed: _audioBusy ? null : () => _afterAudioStops(widget.onMatchImages!),
+                  icon: const Icon(Icons.collections_outlined), label: const Text('Match shared images')),
                 OutlinedButton.icon(onPressed: r.drafts == 0 || _audioBusy ? null :
                   () => _afterAudioStops(widget.onSubmit),
                   icon: const Icon(Icons.fact_check_outlined), label: const Text('Submit drafts')),
