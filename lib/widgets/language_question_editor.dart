@@ -216,7 +216,8 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
       }
       slug = name.substring(0, name.length - 4);
     }
-    if (file.size > (audio ? 10 : 5) * 1024 * 1024) {
+    final size = file.lengthSync() ?? await file.length();
+    if (size != null && size > (audio ? 10 : 5) * 1024 * 1024) {
       throw const FormatException('File exceeds the shared library size limit.');
     }
     final url = await LessonVocabularyService().uploadSharedAsset(
@@ -237,8 +238,8 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
   };
 
   Widget _field(TextEditingController controller, String label, {int lines = 1, bool number = false,
-    String? Function(String?)? validator, ValueChanged<String>? onChanged}) =>
-    TextFormField(controller: controller, enabled: !_busy, maxLines: lines,
+    String? Function(String?)? validator, ValueChanged<String>? onChanged, bool readOnly = false}) =>
+    TextFormField(controller: controller, enabled: !_busy, readOnly: readOnly, maxLines: lines,
       keyboardType: number ? TextInputType.number : TextInputType.text,
       decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
       validator: validator, onChanged: onChanged);
@@ -295,7 +296,7 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
                   ((matches[i] as Map)['rightIndex'] as int) >= 0 &&
                   ((matches[i] as Map)['rightIndex'] as int) < pairs.length
                     ? (matches[i] as Map)['rightIndex'] as int : null,
-                decoration: InputDecoration(labelText: 'Answer for left ${((matches[i] as Map)['leftIndex'] as num?)?.toInt() ?? i} (zero-based)',
+                decoration: InputDecoration(labelText: 'Answer for left ${(int.tryParse((matches[i] as Map)['leftIndex'].toString()) ?? i) + 1}',
                   border: const OutlineInputBorder()),
                 items: List.generate(pairs.length, (j) => DropdownMenuItem(value: j,
                   child: Text(pairs[j] is Map ? (pairs[j] as Map)['right']?.toString() ?? '' : 'Right ${j + 1}'))),
@@ -307,11 +308,14 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
 
   LanguageQuestion? _buildQuestion() {
     if (!(_form.currentState?.validate() ?? false)) return null;
-    final options = (_choice || _textAnswer) ? _options.map((o) => o.text.trim()).toList() : q.options;
-    if (_choice && (_correct < 0 || _correct >= options.length || options.length < 2 || options.any((o) => o.isEmpty))) {
+    final options = (_choice || _textAnswer) ? List<String>.generate(_options.length, (i) {
+      final text = _options[i].text.trim();
+      return i < q.options.length && text == q.options[i].trim() ? q.options[i] : text;
+    }) : q.options;
+    if (_choice && (_correct < 0 || _correct >= options.length || options.length < 2 || options.any((o) => o.trim().isEmpty))) {
       _message('Complete the options and select the correct answer.'); return null;
     }
-    if (_textAnswer && options.every((o) => o.isEmpty)) {
+    if (_textAnswer && options.every((o) => o.trim().isEmpty)) {
       _message('Enter the accepted answer.'); return null;
     }
     if (_fill && _parts != null && _bank != null && _answers != null) {
@@ -336,13 +340,24 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
     if (q.type == QuestionType.audioGuess.name && audio.isEmpty) {
       _message('Audio Guess requires an audio recording.'); return null;
     }
+    if (_match && _pairs != null && _data['correctMatches'] is List &&
+        jsonEncode(_data) != jsonEncode(q.typeData ?? {})) {
+      final matches = (_data['correctMatches'] as List).whereType<Map>().toList();
+      final left = matches.map((m) => int.tryParse(m['leftIndex'].toString())).toSet();
+      final right = matches.map((m) => int.tryParse(m['rightIndex'].toString())).toSet();
+      final count = _pairs!.length;
+      if (matches.length != count || left.length != count || right.length != count ||
+          [...left, ...right].any((i) => i == null || i < 0 || i >= count)) {
+        _message('Assign a different valid right answer to every left item.'); return null;
+      }
+    }
     final data = Map<String, dynamic>.from(_data);
     if (audioChanged) {
       for (final key in ['audio_url', 'trim_start', 'trim_end']) { data.remove(key); }
       if (audio.isNotEmpty && q.type == QuestionType.audioGuess.name) data['audio_url'] = audio;
     }
     return LanguageQuestion(id: q.id, languageTypeId: q.languageTypeId, themeId: q.themeId,
-      type: q.type, question: _question.text.trim(), options: options,
+      type: q.type, question: _question.text.trim() == q.question.trim() ? q.question : _question.text.trim(), options: options,
       correctAnswerIndex: _choice ? _correct : q.correctAnswerIndex,
       explanation: _hint.text.trim() == (q.explanation ?? '').trim() ? q.explanation : _hint.text.trim(),
       points: int.parse(_points.text), position: int.parse(_position.text),
@@ -443,7 +458,7 @@ class _LanguageQuestionEditorState extends State<LanguageQuestionEditor> {
         icon: Icon(_playing ? Icons.stop_circle_outlined : Icons.play_circle_outline)),
       Expanded(child: Text(_link(_audio.text) ? 'Audio linked · ${widget.languageName}' : 'No linked audio · ${widget.languageName}')),
     ]),
-    _field(_audio, 'Audio URL (MP3)', onChanged: (_) { setState(() {}); }),
+    _field(_audio, 'Audio URL (MP3)', readOnly: _playing || _audioBusy, onChanged: (_) { setState(() {}); }),
     const SizedBox(height: 8),
     Wrap(spacing: 8, runSpacing: 6, children: [
       OutlinedButton.icon(onPressed: _busy || _audioBusy ? null : _pickAudio,
