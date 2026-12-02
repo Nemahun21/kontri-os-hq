@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:kohntri_os_hq/models/lesson_vocab.dart';
 import 'package:kohntri_os_hq/services/lesson_vocab_service.dart';
+import 'package:kohntri_os_hq/widgets/vocabulary_workspace.dart';
+import 'package:kohntri_os_hq/widgets/shared_visual_assets.dart';
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -34,6 +36,7 @@ class _LessonVocabularyManagementScreenState
   List<LessonVocabulary> _items = [];
   bool _isLoading = true;
   bool _canPublish = false;
+  bool _loadFailed = false;
 
   String _selectedDifficulty = 'easy'; // Existing Adventure filter
   String _languageDifficultyFilter = 'all'; // Never hide words by default
@@ -48,7 +51,7 @@ class _LessonVocabularyManagementScreenState
   }
 
   Future<void> _load() async {
-    setState(() => _isLoading = true);
+    setState(() { _isLoading = true; _loadFailed = false; });
     try {
       final items = await _service.getVocabulary(
         contentType: widget.contentType,
@@ -64,7 +67,7 @@ class _LessonVocabularyManagementScreenState
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isLoading = false);
+      setState(() { _isLoading = false; _loadFailed = true; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Load failed: $e')));
     }
   }
@@ -107,6 +110,52 @@ class _LessonVocabularyManagementScreenState
     }
   }
 
+  InputDecoration _editorDecoration(String label, {IconData? icon, String? hint}) =>
+      InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefixIcon: icon == null ? null : Icon(icon, size: 20),
+        border: const OutlineInputBorder(),
+        isDense: true,
+      );
+
+  Widget _editorPair(Widget first, Widget second) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 480) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          first, const SizedBox(height: 12), second,
+        ]);
+      }
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: first), const SizedBox(width: 12), Expanded(child: second),
+      ]);
+    },
+  );
+
+  Widget _editorSection(BuildContext context, String title, IconData icon, List<Widget> children) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(icon, size: 20, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
+        ]),
+        const SizedBox(height: 14),
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          children[i],
+        ],
+      ]),
+    );
+  }
+
   Future<void> _showEditor({LessonVocabulary? item}) async {
     if (!_isLanguage) return;
     final isEdit = item != null;
@@ -136,94 +185,133 @@ class _LessonVocabularyManagementScreenState
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: Text(isEdit ? 'Edit vocabulary draft' : 'New vocabulary draft'),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(isEdit ? 'Edit content' : 'Add content'),
+              const SizedBox(height: 4),
+              Text(
+                item == null ? 'New vocabulary draft' : '${item.term} · ${workspaceStatusLabel(item)}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
           content: SizedBox(
-            width: 400,
+            width: 700,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Both content types use the same DB values; language
-                  // UI presents them as Beginner / Intermediate / Advanced.
-                  ...[
-                    DropdownButtonFormField<String>(
-                      value: difficulty,
-                      decoration: const InputDecoration(
-                        labelText: 'Difficulty',
-                        border: OutlineInputBorder(),
+                  _editorSection(context, 'Learning content', Icons.menu_book_outlined, [
+                    _editorPair(
+                      TextField(
+                        controller: termController,
+                        decoration: _editorDecoration('Word', icon: Icons.translate),
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'easy', child: Text('Beginner / Easy')),
-                        DropdownMenuItem(
-                          value: 'medium',
-                          child: Text('Intermediate / Medium'),
-                        ),
-                        DropdownMenuItem(value: 'hard', child: Text('Advanced / Hard')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          setDialogState(() => difficulty = val);
-                        }
+                      TextField(
+                        controller: definitionController,
+                        decoration: _editorDecoration('Translation'),
+                        maxLines: 2,
+                      ),
+                    ),
+                    _editorPair(
+                      TextField(
+                        controller: pronunciationController,
+                        decoration: _editorDecoration('Pronunciation (optional)', hint: 'e.g., koo-sheh'),
+                      ),
+                      TextField(
+                        controller: emojiController,
+                        decoration: _editorDecoration('Emoji (optional)', hint: 'e.g., 👋'),
+                      ),
+                    ),
+                    TextField(
+                      controller: exampleController,
+                      maxLines: 3,
+                      decoration: _editorDecoration('Example / Context (optional)'),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  _editorSection(context, 'Learning stage & position', Icons.layers_outlined, [
+                    _editorPair(
+                      DropdownButtonFormField<String>(
+                        value: difficulty,
+                        isExpanded: true,
+                        decoration: _editorDecoration('Difficulty'),
+                        items: const [
+                          DropdownMenuItem(value: 'easy', child: Text('Beginner / Easy')),
+                          DropdownMenuItem(value: 'medium', child: Text('Intermediate / Medium')),
+                          DropdownMenuItem(value: 'hard', child: Text('Advanced / Hard')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setDialogState(() => difficulty = val);
+                        },
+                      ),
+                      TextField(
+                        controller: positionController,
+                        keyboardType: TextInputType.number,
+                        decoration: _editorDecoration('Position within theme'),
+                      ),
+                    ),
+                    Text(workspaceObjective(difficulty), style: Theme.of(context).textTheme.bodySmall),
+                    if (!isEdit) Text('New entries are saved at the next available position.', style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+                  const SizedBox(height: 12),
+                  _editorSection(context, 'Image & audio', Icons.perm_media_outlined, [
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: imageUrlController,
+                      builder: (context, value, _) {
+                        final linked = workspaceHasLink(value.text);
+                        return Row(
+                          children: [
+                            SizedBox(
+                              width: 56,
+                              height: 56,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: linked
+                                    ? Image.network(value.text.trim(), fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => const Tooltip(
+                                          message: 'Image could not load', child: Icon(Icons.broken_image_outlined)))
+                                    : const Icon(Icons.image_not_supported_outlined),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(child: Text(linked ? 'Image linked' : 'No image linked', style: Theme.of(context).textTheme.bodyMedium)),
+                          ],
+                        );
                       },
                     ),
-                    const SizedBox(height: 12),
-                  ],
-
-                  TextField(
-                    controller: emojiController,
-                    decoration: const InputDecoration(
-                      labelText: 'Emoji (optional)',
-                      hintText: 'e.g., 👋',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: termController,
-                    decoration: InputDecoration(
-                      labelText: _isLanguage ? 'Word' : 'Term',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: definitionController,
-                    decoration: InputDecoration(
-                      labelText: _isLanguage ? 'Translation' : 'Definition',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  if (_isLanguage) ...[
-                    const SizedBox(height: 12),
                     TextField(
-                      controller: pronunciationController,
-                      decoration: const InputDecoration(
-                        labelText: 'Pronunciation (optional)',
-                        hintText: 'e.g., koo-sheh',
-                        border: OutlineInputBorder(),
-                      ),
+                      controller: imageUrlController,
+                      decoration: _editorDecoration('Image URL (optional)', icon: Icons.link),
                     ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: exampleController,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Example / Context (optional)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: imageUrlController,
-                    decoration: const InputDecoration(
-                      labelText: 'Image URL (optional)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  if (item?.fileSlug != null) ...[
-                    Text('File slug: ${item!.fileSlug}'),
-                    TextButton.icon(onPressed: saving || uploading ? null : () async {
+                    Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                      onPressed: saving || uploading ? null : () async {
+                        setDialogState(() => uploading = true);
+                        try {
+                          final assets = await SharedVisualLibrary().load();
+                          if (!ctx.mounted) return;
+                          final selected = await pickSharedVisual(ctx,
+                            assets: assets, meaning: definitionController.text);
+                          if (ctx.mounted && selected != null) {
+                            imageUrlController.text = selected.url;
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text('Shared images unavailable: $e')));
+                        } finally {
+                          if (ctx.mounted) setDialogState(() => uploading = false);
+                        }
+                      },
+                      icon: const Icon(Icons.collections_outlined),
+                      label: const Text('Find / reuse shared image'),
+                    )),
+                    if (item?.fileSlug != null)
+                      Align(alignment: Alignment.centerLeft, child:
+                        TextButton.icon(onPressed: saving || uploading ? null : () async {
                       setDialogState(() => uploading=true);
                       try {
                         final picked=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const ['png','jpg','jpeg','webp']);
@@ -235,10 +323,27 @@ class _LessonVocabularyManagementScreenState
                       } catch(e) { if(ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('$e'))); }
                       finally { if(ctx.mounted) setDialogState(()=>uploading=false); }
                     },icon:const Icon(Icons.image),label:const Text('Upload shared image')),
-                  ],
-                  const SizedBox(height:12),
-                  TextField(controller:audioUrlController,decoration:const InputDecoration(labelText:'Audio URL (MP3)',border:OutlineInputBorder())),
-                  if(item?.fileSlug != null) TextButton.icon(onPressed:saving||uploading?null:() async {
+                      ),
+                    const Divider(height: 16),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: audioUrlController,
+                      builder: (context, value, _) {
+                        final linked = workspaceHasLink(value.text);
+                        return Row(children: [
+                          Icon(linked ? Icons.check_circle : Icons.remove_circle_outline,
+                            color: linked ? Colors.green : Theme.of(context).colorScheme.onSurfaceVariant),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(linked ? 'Audio linked · use Preview to listen' : 'No audio linked')),
+                        ]);
+                      },
+                    ),
+                    TextField(
+                      controller: audioUrlController,
+                      decoration: _editorDecoration('Audio URL (MP3)', icon: Icons.link),
+                    ),
+                    if (item?.fileSlug != null)
+                      Align(alignment: Alignment.centerLeft, child:
+                        TextButton.icon(onPressed:saving||uploading?null:() async {
                     setDialogState(()=>uploading=true);
                     try {
                       final picked=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const ['mp3']);
@@ -250,26 +355,51 @@ class _LessonVocabularyManagementScreenState
                     } catch(e) { if(ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('$e'))); }
                     finally { if(ctx.mounted) setDialogState(()=>uploading=false); }
                   },icon:const Icon(Icons.audio_file),label:const Text('Upload target-language MP3')),
-                  if(item?.fileSlug == null) const Text('Save first, then reopen to attach named assets.'),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: positionController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Position within theme',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
+                      ),
+                    if (item?.fileSlug != null)
+                      SelectableText('File slug: ${item!.fileSlug}', style: Theme.of(context).textTheme.bodySmall)
+                    else
+                      const Text('Save first, then reopen to attach named assets.'),
+                    Text('A linked URL is not a playback or rights verification.', style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+                  if (saving || uploading) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 4),
+                    Text(saving ? 'Saving draft…' : 'Uploading media…'),
+                  ],
                 ],
               ),
             ),
           ),
           actions: [
+            OutlinedButton.icon(
+              onPressed: saving || uploading ? null : () => showVocabularyPreview(
+                ctx,
+                LessonVocabulary(
+                  id: item?.id ?? '',
+                  contentType: widget.contentType,
+                  themeId: widget.themeId,
+                  term: termController.text.trim(),
+                  definition: definitionController.text.trim(),
+                  difficulty: difficulty,
+                  pronunciation: pronunciationController.text.trim(),
+                  example: exampleController.text.trim(),
+                  imageUrl: imageUrlController.text.trim(),
+                  audioUrl: audioUrlController.text.trim(),
+                  fileSlug: item?.fileSlug,
+                  status: 'draft',
+                ),
+                unsaved: true,
+              ),
+              icon: const Icon(Icons.visibility_outlined),
+              label: const Text('Preview'),
+            ),
             TextButton(
               onPressed: saving || uploading ? null : () => Navigator.pop(ctx, false),
               child: const Text('Cancel'),
             ),
-            ElevatedButton(
+            FilledButton(
               onPressed: saving || uploading ? null : () async {
                 // Safety: for language, themeId MUST exist
                 if (_isLanguage && widget.themeId == null) {
@@ -356,19 +486,6 @@ class _LessonVocabularyManagementScreenState
               },
               child: const Text('Save draft'),
             ),
-            if (isEdit && item != null) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 14, color: Colors.grey),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Position: ${item.position}',
-                    style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
       ),
@@ -376,6 +493,83 @@ class _LessonVocabularyManagementScreenState
 
     for(final controller in [termController,definitionController,pronunciationController,exampleController,emojiController,positionController,imageUrlController,audioUrlController]) {controller.dispose();}
     if (result == true && mounted) _load();
+  }
+
+  /// Current theme only. Review before writing; use the normal draft service.
+  Future<void> _matchSharedImages() async {
+    final theme = widget.themeId;
+    if (!_isLanguage || theme == null || _isLoading) return;
+    setState(() => _isLoading = true);
+    List<SharedVisualAsset> assets;
+    List<LessonVocabulary> snapshot;
+    try {
+      assets = await SharedVisualLibrary().load();
+      snapshot = await _service.getVocabulary(contentType: 'language', themeId: theme);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Shared images unavailable: $e')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() { _items = snapshot; _isLoading = false; });
+    final matches = buildSharedVisualMatches(snapshot, assets);
+    final selected = await reviewSharedVisualMatches(context, matches);
+    if (!mounted || selected == null || selected.isEmpty) return;
+    setState(() => _isLoading = true);
+    var saved = 0, skipped = 0;
+    final failures = <String>[];
+    try {
+      // Refresh after review to detect changed rows or missing assets.
+      final freshAssets = await SharedVisualLibrary().load();
+      final validUrls = freshAssets.map((asset) => asset.url).toSet();
+      final fresh = await _service.getVocabulary(contentType: 'language', themeId: theme);
+      final byId = {for (final row in fresh) row.id: row};
+      for (final match in selected) {
+        if (!mounted) break;
+        final row = byId[match.row.id];
+        if (row == null || row.status != match.row.status ||
+            jsonEncode(row.toSupabase()) != jsonEncode(match.row.toSupabase()) ||
+            !validUrls.contains(match.asset.url) ||
+            buildSharedVisualMatches([row], freshAssets).every((m) => m.asset.url != match.asset.url)) {
+          skipped++;
+          continue;
+        }
+        try {
+          await _service.update(LessonVocabulary(
+            id: row.id, contentType: row.contentType, category: row.category,
+            themeId: row.themeId, difficulty: row.difficulty, term: row.term,
+            definition: row.definition, pronunciation: row.pronunciation,
+            example: row.example, emoji: row.emoji, audioUrl: row.audioUrl,
+            imageUrl: match.asset.url, position: row.position, fileSlug: row.fileSlug,
+            status: row.status,
+          ));
+          saved++;
+        } catch (e) {
+          failures.add('${row.term}: $e');
+        }
+      }
+    } catch (e) {
+      failures.add('Could not refresh inventory or vocabulary: $e');
+    }
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Shared image matching result'),
+      content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$saved saved as drafts · $skipped skipped · ${failures.length} errors'),
+          const Text('Published content was not modified. Review drafts before submitting.'),
+          if (skipped > 0) const Text('Skipped rows changed, became ineligible, or the asset is no longer available.'),
+          for (final failure in failures) Padding(padding: const EdgeInsets.only(top: 8), child: Text(failure)),
+        ],
+      ))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ));
   }
 
   Future<void> _importFromFile() async {
@@ -655,13 +849,27 @@ List<String> _splitCsvLine(String line) {
           ),
         ],
       ),
-      floatingActionButton: !_isLanguage ? null : FloatingActionButton(
-        onPressed: _addItem,
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: null,
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
+          : _loadFailed
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('Could not load the content workspace.'),
+                  TextButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Retry')),
+                ]))
+              : _isLanguage
+              ? VocabularyWorkspace(
+                  items: _items,
+                  canPublish: _canPublish,
+                  onAdd: _addItem,
+                  onEdit: _editItem,
+                  onDiscard: _deleteItem,
+                  onImport: _importFromFile,
+                  onMatchImages: _matchSharedImages,
+                  onSubmit: () => _reviewTheme(false),
+                  onPublish: () => _reviewTheme(true),
+                )
+              : Column(
               children: [
                 if (_isAdventure) _buildDifficultyTabs(),
                 if (_isLanguage) _buildLanguageDifficultyFilters(),
