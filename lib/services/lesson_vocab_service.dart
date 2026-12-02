@@ -75,6 +75,14 @@ class LessonVocabularyService {
       required Uint8List bytes, required bool audio}) async {
     final slug=item.fileSlug;
     if(slug==null || slug.isEmpty) throw StateError('Save the draft before attaching media.');
+    return uploadSharedAsset(filename:filename,bytes:bytes,audio:audio,fileSlug:slug);
+  }
+
+  /// Shared storage writer used by lessons and questions; does not write content rows.
+  Future<String> uploadSharedAsset({required String filename, required Uint8List bytes,
+      required bool audio, String? fileSlug}) async {
+    final slug=fileSlug ?? '';
+    if(audio && slug.isEmpty) throw const FormatException('A language-specific file slug is required.');
     final name=filename.toLowerCase();
     final language=slug.split('_').first;
     final expected=audio ? RegExp('^'+slug+r'(?:_v[0-9a-f]{16})?\.mp3$')
