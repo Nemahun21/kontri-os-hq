@@ -10,6 +10,7 @@ import 'package:kohntri_os_hq/screens/preview_question_screen.dart';
 import 'package:kohntri_os_hq/services/language_question_service.dart';
 import 'package:kohntri_os_hq/services/pending_operation_service.dart';
 import 'package:kohntri_os_hq/utils/connectivity_helper.dart';
+import 'package:kohntri_os_hq/widgets/language_question_editor.dart';
 
 /// Dedicated language-only workspace; use the native model to retain media,
 /// position and structured answers rather than round-tripping generic Question.
@@ -216,17 +217,26 @@ class _ThemeQuestionsScreenState extends State<ThemeQuestionsScreen> {
           _message('Resolve pending sync before editing this question.');
           break;
         }
-        final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
-          builder: (_) => AddEditQuestionScreen(
-            languageQuestion: item,
-            initialCategory: 'Languages',
-            initialLanguageId: widget.languageId,
-            initialThemeId: widget.themeId,
-            workspaceReviewOnly: true,
-            openReviewQueue: review,
+        final bool? saved;
+        if (item != null) {
+          saved = await showLanguageQuestionEditor(context,
+            question: item,
+            languageName: widget.languageName,
+            themeName: widget.themeName,
             saveAndNext: i + 1 < items.length,
-          ),
-        ));
+            onSave: (edited) => _service.saveWorkspaceEdit(item, edited),
+          );
+        } else {
+          saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+            builder: (_) => AddEditQuestionScreen(
+              initialCategory: 'Languages',
+              initialLanguageId: widget.languageId,
+              initialThemeId: widget.themeId,
+              workspaceReviewOnly: true,
+              openReviewQueue: review,
+            ),
+          ));
+        }
         if (!mounted) return;
         if (saved != true) break;
         if (item != null) _selection.remove(item.id);
