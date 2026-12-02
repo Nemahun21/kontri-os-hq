@@ -172,11 +172,24 @@ class _AddEditQuestionScreenState extends State<AddEditQuestionScreen> {
         _selectedLanguageId = widget.initialLanguageId!;
       }
       _updateOptionsForType();
-      _initializeNewQuestionData();
       if (widget.openReviewQueue) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _startReviewQueue();
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted) return;
+          try {
+            setState(() => _isLoading = true);
+            await _initializeNewQuestionData();
+            if (!mounted) return;
+            setState(() => _isLoading = false);
+            await _startReviewQueue();
+          } catch (e) {
+            if (mounted) {
+              setState(() => _isLoading = false);
+              _toast('Could not start import review: $e', error: true);
+            }
+          }
         });
+      } else {
+        _initializeNewQuestionData();
       }
     }
   }
@@ -268,12 +281,13 @@ Future<void> _startReviewQueue() async {
   } catch (e) {
     if (!mounted) return;
     _toast(
-      'Could not read file. Use .xlsx or .csv with template columns. ($e)',
+      'Could not read file. Use a supported spreadsheet or delimited text file with template columns. ($e)',
       error: true,
     );
     return;
   }
 
+  if (!mounted) return;
   if (parsed.items.isEmpty) {
     if (!mounted) return;
     _toast('No questions found in the file.');
@@ -787,11 +801,11 @@ Future<void> _startReviewQueue() async {
       }
       if (pairs.isNotEmpty) {
         final oldData = widget.languageQuestion?.typeData;
+        final oldPairs = oldData?['pairs'];
         final unchanged = widget.languageQuestion?.type == _selectedType.name &&
-            oldData?['pairs'] is List &&
-            (oldData!['pairs'] as List).length == pairs.length &&
+            oldPairs is List && oldPairs.length == pairs.length &&
             List.generate(pairs.length, (i) {
-              final old = (oldData['pairs'] as List)[i];
+              final old = oldPairs[i];
               return old is Map && old['left'] == pairs[i]['left'] && old['right'] == pairs[i]['right'];
             }).every((same) => same);
         typeData = {
@@ -907,7 +921,7 @@ Future<void> _startReviewQueue() async {
     }
     if (!_formKey.currentState!.validate()) return;
     if (_isLanguageMode && (_selectedType == QuestionType.multipleChoice ||
-        _selectedType == QuestionType.trueFalse || _selectedType == QuestionType.imageChoice)) {
+        _selectedType == QuestionType.trueFalse)) {
       if (_optionControllers.length < 2 ||
           _optionControllers.any((c) => c.text.trim().isEmpty) ||
           _correctAnswerIndex < 0 || _correctAnswerIndex >= _optionControllers.length) {
