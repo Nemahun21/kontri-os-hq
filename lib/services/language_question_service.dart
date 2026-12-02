@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:kohntri_os_hq/services/pending_operation_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:kohntri_os_hq/models/language_question.dart';
@@ -276,6 +277,46 @@ Future<int> getTotalLanguageQuestions() async {
     await supabase.from('language_questions').insert(data);
     // Invalidate caches
     await _cache.set('lang_questions_${question.themeId}', null);
+    await _cache.set('language_counts', null);
+  }
+
+  /// Save only changed fields, preserving review status and unmodelled columns.
+  /// Reject stale edits when the edited field has changed on the server.
+  Future<void> saveWorkspaceEdit(LanguageQuestion original, LanguageQuestion edited) async {
+    final store = supabase.storage.from('vocabulary_assets_v2');
+    if (store.getPublicUrl('images/check.png') !=
+        'https://eeeusvsefoxbgshouqjb.supabase.co/storage/v1/object/public/vocabulary_assets_v2/images/check.png') {
+      throw StateError('Compact question editing is only enabled on Test1.');
+    }
+    if (original.id.isEmpty || original.id != edited.id ||
+        original.themeId != edited.themeId ||
+        original.languageTypeId != edited.languageTypeId) {
+      throw StateError('Question identity changed.');
+    }
+    if (!await ConnectivityHelper.isOnline()) {
+      throw StateError('Connect to the internet to save changes.');
+    }
+    final before = original.toSupabase(), after = edited.toSupabase();
+    const editable = ['question', 'options', 'correct_answer_index', 'explanation',
+      'points', 'position', 'image_url', 'audio_url', 'trim_start', 'trim_end', 'type_data'];
+    final patch = <String, dynamic>{
+      for (final key in editable)
+        if (jsonEncode(before[key]) != jsonEncode(after[key])) key: after[key],
+    };
+    if (patch.isEmpty) return;
+    final current = await supabase.from('language_questions').select()
+        .eq('id', original.id).eq('theme_id', original.themeId)
+        .eq('language_type_id', original.languageTypeId).single();
+    for (final key in patch.keys) {
+      if (jsonEncode(current[key]) != jsonEncode(before[key])) {
+        throw StateError('Question changed elsewhere. Reopen it before saving.');
+      }
+    }
+    final saved = await supabase.from('language_questions').update(patch)
+        .eq('id', original.id).eq('theme_id', original.themeId)
+        .eq('language_type_id', original.languageTypeId).select('id').single();
+    if (saved['id'] != original.id) throw StateError('Question was not updated.');
+    await _cache.set('lang_questions_${original.themeId}', null);
     await _cache.set('language_counts', null);
   }
 
