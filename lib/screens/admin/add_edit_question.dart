@@ -33,6 +33,9 @@ class AddEditQuestionScreen extends StatefulWidget {
   final String? initialThemeId;
   final String? languageName;
   final String? themeName;
+  final bool workspaceReviewOnly;
+  final bool openReviewQueue;
+  final bool saveAndNext;
 
   const AddEditQuestionScreen({
     super.key,
@@ -46,6 +49,9 @@ class AddEditQuestionScreen extends StatefulWidget {
     this.initialThemeId,
     this.languageName,
     this.themeName,
+    this.workspaceReviewOnly = false,
+    this.openReviewQueue = false,
+    this.saveAndNext = false,
   });
 
   @override
@@ -167,6 +173,11 @@ class _AddEditQuestionScreenState extends State<AddEditQuestionScreen> {
       }
       _updateOptionsForType();
       _initializeNewQuestionData();
+      if (widget.openReviewQueue) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _startReviewQueue();
+        });
+      }
     }
   }
 
@@ -230,7 +241,7 @@ Future<void> _startReviewQueue() async {
 
   final files = await FilePicker.pickFiles(
     type: FileType.custom,
-    allowedExtensions: ['csv', 'xlsx'],
+    allowedExtensions: widget.workspaceReviewOnly ? ['csv', 'txt', 'xlsx'] : ['csv', 'xlsx'],
   );
   if (files.isEmpty) return;
 
@@ -269,6 +280,7 @@ Future<void> _startReviewQueue() async {
     return;
   }
 
+  if (!mounted) return;
   final settings = await _askQueueSettings(parsed);
   if (settings == null || !mounted) return;
   setState(() {
@@ -680,12 +692,12 @@ Future<void> _startReviewQueue() async {
 }
   Future<void> _loadLanguages() async {
     final data = await _langService.getLanguages();
-    setState(() => _languages = data);
+    if (mounted) setState(() => _languages = data);
   }
 
   Future<void> _loadThemesForLanguage(String languageId) async {
     final themes = await _langService.getThemesForLanguage(languageId);
-    setState(() => _themes = themes);
+    if (mounted) setState(() => _themes = themes);
   }
 
   List<int> _getBlankIndices() => List.generate(
@@ -774,12 +786,19 @@ Future<void> _startReviewQueue() async {
         }
       }
       if (pairs.isNotEmpty) {
+        final oldData = widget.languageQuestion?.typeData;
+        final unchanged = widget.languageQuestion?.type == _selectedType.name &&
+            oldData?['pairs'] is List &&
+            (oldData!['pairs'] as List).length == pairs.length &&
+            List.generate(pairs.length, (i) {
+              final old = (oldData['pairs'] as List)[i];
+              return old is Map && old['left'] == pairs[i]['left'] && old['right'] == pairs[i]['right'];
+            }).every((same) => same);
         typeData = {
           'pairs': pairs,
-          'correctMatches': List.generate(
-            pairs.length,
-            (i) => {'leftIndex': i, 'rightIndex': i},
-          ),
+          'correctMatches': unchanged && oldData?['correctMatches'] != null
+              ? oldData!['correctMatches']
+              : List.generate(pairs.length, (i) => {'leftIndex': i, 'rightIndex': i}),
         };
       }
     } else if (_selectedType == QuestionType.fillBlank) {
@@ -826,12 +845,14 @@ Future<void> _startReviewQueue() async {
         explanation: _explanationController.text.trim(),
         points: _points,
         position: _position,
-        imageUrl: null,
-        audioUrl: typeData?['audio_url'],
+        imageUrl: widget.languageQuestion?.imageUrl,
+        audioUrl: typeData?['audio_url'] ?? _existingAudioUrl,
         trimStart: _trimStart,
         trimEnd: _trimEnd,
-        createdAt: null,
-        typeData: typeData,
+        createdAt: widget.languageQuestion?.createdAt,
+        typeData: widget.languageQuestion?.type == _selectedType.name
+            ? {...?widget.languageQuestion?.typeData, ...?typeData}
+            : typeData,
       );
     } else {
       final id = forPreview ? 'preview' : (widget.question?.id ?? '');
@@ -885,6 +906,24 @@ Future<void> _startReviewQueue() async {
       return;
     }
     if (!_formKey.currentState!.validate()) return;
+    if (_isLanguageMode && (_selectedType == QuestionType.multipleChoice ||
+        _selectedType == QuestionType.trueFalse || _selectedType == QuestionType.imageChoice)) {
+      if (_optionControllers.length < 2 ||
+          _optionControllers.any((c) => c.text.trim().isEmpty) ||
+          _correctAnswerIndex < 0 || _correctAnswerIndex >= _optionControllers.length) {
+        _toast('Complete the answer options and select the correct answer.', error: true);
+        return;
+      }
+    }
+    if (_isLanguageMode && _selectedType == QuestionType.fillBlank) {
+      final blanks = _getBlankIndices().toSet();
+      final ids = _wordBank.map((w) => w['id']?.toString()).toSet();
+      final mapped = _blankMappings.where((e) => ids.contains(e.value)).map((e) => e.key).toSet();
+      if (blanks.isEmpty || !mapped.containsAll(blanks)) {
+        _toast('Assign a valid answer to every blank.', error: true);
+        return;
+      }
+    }
 
     if (_queueActive &&
         (_selectedType == QuestionType.multipleChoice ||
@@ -1046,6 +1085,7 @@ Future<void> _startReviewQueue() async {
           audioUrl: audioUrl,
           trimStart: _trimStart,
           trimEnd: _trimEnd,
+          createdAt: base.createdAt,
           typeData: base.typeData,
         );
         final editId = widget.languageQuestion?.id ?? widget.question?.id;
@@ -1392,21 +1432,78 @@ Future<String?> _uploadAudio(
     _questionController.text = q.question;
     _explanationController.text = q.explanation ?? '';
     _selectedType = QuestionType.fromString(q.type);
-    _correctAnswerIndex = q.correctAnswerIndex;
     _points = q.points;
     _position = q.position;
     _positionController.text = _position.toString();
     _trimStart = q.trimStart ?? 0.0;
     _trimEnd = q.trimEnd ?? 0.0;
-    _existingAudioUrl = q.audioUrl;
+    _existingAudioUrl = q.audioUrl ?? q.typeData?['audio_url']?.toString();
     _selectedLanguageId = q.languageTypeId;
     _selectedThemeId = q.themeId;
-    _optionControllers = q.options
-        .map((opt) => TextEditingController(text: opt))
-        .toList();
+
+    // Initialize the type first: this clears option and answer controllers.
+    _updateOptionsForType();
+    if (_selectedType != QuestionType.fillBlank &&
+        _selectedType != QuestionType.matchPairs) {
+      for (final c in _optionControllers) { c.dispose(); }
+      _optionControllers = q.options
+          .map((option) => TextEditingController(text: option))
+          .toList();
+      if (_optionControllers.isEmpty) {
+        _optionControllers.add(TextEditingController());
+      }
+      _correctAnswerIndex = q.correctAnswerIndex;
+    }
+    final data = q.typeData ?? const <String, dynamic>{};
+    if (_selectedType == QuestionType.fillBlank) {
+      final parts = data['sentenceParts'];
+      _sentenceSegments = parts is List
+          ? parts.map((p) => p?.toString()).toList()
+          : <String?>[];
+      final bank = data['wordBank'];
+      _wordBank = bank is List
+          ? bank.whereType<Map>().map((item) =>
+              Map<String, dynamic>.from(item)).toList()
+          : <Map<String, dynamic>>[];
+      final correct = data['correctAnswers'];
+      _blankMappings = [];
+      if (correct is Map) {
+        final valid = _getBlankIndices().toSet();
+        for (final entry in correct.entries) {
+          final index = int.tryParse(entry.key.toString());
+          if (index != null && valid.contains(index) && entry.value != null) {
+            _blankMappings.add(MapEntry(index, entry.value.toString()));
+          }
+        }
+      }
+    } else if (_selectedType == QuestionType.matchPairs) {
+      final pairs = data['pairs'];
+      for (final c in _matchLeftControllers) { c.dispose(); }
+      for (final c in _matchRightControllers) { c.dispose(); }
+      _matchLeftControllers = [];
+      _matchRightControllers = [];
+      if (pairs is List) {
+        for (final pair in pairs.whereType<Map>()) {
+          _matchLeftControllers.add(
+              TextEditingController(text: pair['left']?.toString() ?? ''));
+          _matchRightControllers.add(
+              TextEditingController(text: pair['right']?.toString() ?? ''));
+        }
+      }
+      if (_matchLeftControllers.isEmpty) {
+        _matchLeftControllers.add(TextEditingController());
+        _matchRightControllers.add(TextEditingController());
+      }
+    }
+    if (_selectedType == QuestionType.imageChoice ||
+        _selectedType == QuestionType.dragAndDrop) {
+      while (_selectedImages.length < _optionControllers.length) {
+        _selectedImages.add(null);
+        _selectedImageBytes.add(null);
+      }
+    }
     _loadLanguages();
     _loadThemesForLanguage(q.languageTypeId);
-    _updateOptionsForType();
   }
 
   Future<void> _loadLanguagePositionForEdit() async {
@@ -1441,6 +1538,7 @@ Future<String?> _uploadAudio(
       });
     } else if (_isLanguageMode && _selectedThemeId != null) {
       final max = await _langService.getMaxPositionForTheme(_selectedThemeId!);
+      if (!mounted) return;
       setState(() {
         _position = max + 1;
         _positionController.text = _position.toString();
@@ -2528,7 +2626,7 @@ Future<String?> _uploadAudio(
                   ? null
                   : _startReviewQueue,
             ),
-            IconButton(
+            if (!widget.workspaceReviewOnly) IconButton(
               icon: const Icon(Icons.upload_file_rounded),
               tooltip: 'Import CSV',
               onPressed: _isLoading ? null : _openCsvImport,
@@ -2746,9 +2844,9 @@ Future<String?> _uploadAudio(
                                     ),
                                   ),
                                   icon: const Icon(Icons.save_rounded),
-                                  label: const Text(
-                                    'Save question',
-                                    style: TextStyle(
+                                  label: Text(
+                                    widget.saveAndNext ? 'Save & next' : 'Save question',
+                                    style: const TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w600,
                                     ),
